@@ -19,7 +19,6 @@ import com.mojang.brigadier.arguments.StringArgumentType;
 import com.mojang.brigadier.suggestion.SuggestionProvider;
 import net.fabricmc.fabric.api.client.command.v2.FabricClientCommandSource;
 import org.codersoft.mohenjo.aimless.util.PlayerEntityVerifier;
-import org.lwjgl.glfw.GLFW;
 
 public class AimlessClient implements ClientModInitializer {
 
@@ -33,8 +32,8 @@ public class AimlessClient implements ClientModInitializer {
     public void onInitializeClient() {
         aimKeyBind = KeyMappingHelper.registerKeyMapping(new KeyMapping(
                 "key.aimless.track",
-                InputConstants.Type.KEYSYM,
-                GLFW.GLFW_KEY_V,
+                InputConstants.Type.KEYBOARD,
+                InputConstants.KEY_V,
                 KeyMapping.Category.register(Identifier.fromNamespaceAndPath("aimless", "category"))
         ));
 
