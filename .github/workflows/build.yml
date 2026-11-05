@@ -7,6 +7,7 @@ on:
       - 1.21.11
       - 26.1
       - 26.2
+      - 26.3
 
 jobs:
   build:
@@ -19,6 +20,8 @@ jobs:
           - branch: 26.1
             java: 25
           - branch: 26.2
+            java: 25
+          - branch: 26.3
             java: 25
     runs-on: ubuntu-latest
     steps:
@@ -53,7 +56,7 @@ jobs:
           name: Aimless ${{ steps.date.outputs.timestamp }}
           body: |
             Automated build.
-            Branches: 1.21.11, 26.1, 26.2
+            Branches: 1.21.11, 26.1, 26.2, 26.3
             Build time: ${{ steps.date.outputs.timestamp }}
           files: aimless-*/*.jar
           fail_on_unmatched_files: true
