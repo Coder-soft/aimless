@@ -26,6 +26,9 @@ public class AimlessConfig {
     private double bodyHeight = 0.8;
     private double offsetX = 0.0;
     private double offsetZ = 0.0;
+    private boolean targetPlayers = true;
+    private boolean targetHostile = true;
+    private boolean targetNeutral = true;
 
     public int getReactionTicks() {
         return reactionTicks;
@@ -89,6 +92,33 @@ public class AimlessConfig {
 
     public void setOffsetZ(double offsetZ) {
         this.offsetZ = offsetZ;
+        save();
+    }
+
+    public boolean isTargetPlayers() {
+        return targetPlayers;
+    }
+
+    public void setTargetPlayers(boolean targetPlayers) {
+        this.targetPlayers = targetPlayers;
+        save();
+    }
+
+    public boolean isTargetHostile() {
+        return targetHostile;
+    }
+
+    public void setTargetHostile(boolean targetHostile) {
+        this.targetHostile = targetHostile;
+        save();
+    }
+
+    public boolean isTargetNeutral() {
+        return targetNeutral;
+    }
+
+    public void setTargetNeutral(boolean targetNeutral) {
+        this.targetNeutral = targetNeutral;
         save();
     }
 
