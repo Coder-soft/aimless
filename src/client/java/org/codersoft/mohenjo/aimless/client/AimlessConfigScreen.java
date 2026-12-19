@@ -74,6 +74,33 @@ public class AimlessConfigScreen {
 
         ConfigCategory targeting = builder.getOrCreateCategory(Text.literal("Targeting"));
 
+        targeting.addEntry(entryBuilder.startBooleanToggle(
+                Text.literal("Target Players"),
+                config.isTargetPlayers())
+                .setDefaultValue(true)
+                .setTooltip(Text.literal("Aim at legitimate human players."))
+                .setSaveConsumer(config::setTargetPlayers)
+                .build()
+        );
+
+        targeting.addEntry(entryBuilder.startBooleanToggle(
+                Text.literal("Target Hostile Mobs"),
+                config.isTargetHostile())
+                .setDefaultValue(true)
+                .setTooltip(Text.literal("Aim at hostile mobs such as zombies, skeletons, and creepers."))
+                .setSaveConsumer(config::setTargetHostile)
+                .build()
+        );
+
+        targeting.addEntry(entryBuilder.startBooleanToggle(
+                Text.literal("Target Neutral Mobs"),
+                config.isTargetNeutral())
+                .setDefaultValue(true)
+                .setTooltip(Text.literal("Aim at neutral mobs such as wolves, endermen, and iron golems."))
+                .setSaveConsumer(config::setTargetNeutral)
+                .build()
+        );
+
         String exList = config.getExceptions().isEmpty()
                 ? "None"
                 : String.join(", ", config.getExceptions());

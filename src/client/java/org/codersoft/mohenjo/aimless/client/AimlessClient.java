@@ -10,6 +10,10 @@ import net.minecraft.client.network.ClientPlayerEntity;
 import net.minecraft.client.option.KeyBinding;
 import net.minecraft.client.util.InputUtil;
 import net.minecraft.client.world.ClientWorld;
+import net.minecraft.entity.Entity;
+import net.minecraft.entity.LivingEntity;
+import net.minecraft.entity.mob.Angerable;
+import net.minecraft.entity.mob.Monster;
 import net.minecraft.entity.player.PlayerEntity;
 import net.minecraft.text.Text;
 import net.minecraft.util.Identifier;
@@ -149,31 +153,53 @@ public class AimlessClient implements ClientModInitializer {
             if (tickCounter < AimlessConfig.CONFIG.getReactionTicks()) return;
             tickCounter = 0;
 
-            PlayerEntity closestTarget = findClosestPlayer(player, level);
+            LivingEntity closestTarget = findClosestTarget(player, level);
             if (closestTarget != null) {
                 applyAim(player, closestTarget);
             }
         });
     }
 
-    private PlayerEntity findClosestPlayer(ClientPlayerEntity player, ClientWorld level) {
-        PlayerEntity closest = null;
+    private LivingEntity findClosestTarget(ClientPlayerEntity player, ClientWorld level) {
+        LivingEntity closest = null;
         double closestDistance = MAX_RANGE;
+        AimlessConfig config = AimlessConfig.CONFIG;
 
-        for (PlayerEntity target : level.getPlayers()) {
-            if (target == player || !target.isAlive() || !PlayerEntityVerifier.isLegitimateHumanPlayer(target)
-                || AimlessConfig.CONFIG.isExcepted(target.getGameProfile().name())) continue;
+        if (config.isTargetPlayers()) {
+            for (PlayerEntity target : level.getPlayers()) {
+                if (target == player || !target.isAlive() || !PlayerEntityVerifier.isLegitimateHumanPlayer(target)
+                    || config.isExcepted(target.getGameProfile().name())) continue;
 
-            double distance = player.distanceTo(target);
-            if (distance < closestDistance) {
-                closestDistance = distance;
-                closest = target;
+                double distance = player.distanceTo(target);
+                if (distance < closestDistance) {
+                    closestDistance = distance;
+                    closest = target;
+                }
             }
         }
+
+        if (config.isTargetHostile() || config.isTargetNeutral()) {
+            for (Entity entity : level.getEntities()) {
+                if (!(entity instanceof LivingEntity target) || target instanceof PlayerEntity || target == player) continue;
+                if (!target.isAlive() || target.isRemoved()) continue;
+
+                boolean hostile = target instanceof Monster;
+                boolean neutral = !hostile && target instanceof Angerable;
+                if ((hostile && !config.isTargetHostile()) || (neutral && !config.isTargetNeutral())) continue;
+                if (!hostile && !neutral) continue;
+
+                double distance = player.distanceTo(target);
+                if (distance < closestDistance) {
+                    closestDistance = distance;
+                    closest = target;
+                }
+            }
+        }
+
         return closest;
     }
 
-    private void applyAim(ClientPlayerEntity player, PlayerEntity target) {
+    private void applyAim(ClientPlayerEntity player, LivingEntity target) {
         Vec3d playerEyePos = player.getEyePos();
 
         double targetX = target.getX() + AimlessConfig.CONFIG.getOffsetX();
