@@ -4,6 +4,9 @@ on:
   push:
     branches:
       - 1.21.11
+  pull_request:
+    branches:
+      - 1.21.11
 
 jobs:
   build:
@@ -16,4 +19,8 @@ jobs:
           distribution: temurin
       - uses: gradle/actions/setup-gradle@v4
       - run: chmod +x gradlew
-      - run: ./gradlew build
+      - run: ./gradlew build --stacktrace
+      - uses: actions/upload-artifact@v4
+        with:
+          name: aimless-1.21.11
+          path: build/libs/*.jar

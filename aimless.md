@@ -1,279 +1,93 @@
-**Author:** codersoft
+# Aimless Architecture
 
-1. Prerequisite Dependencies
-   Ensure your build.gradle includes the Fabric API dependency, as we will use its lifestyle events and keybinding helpers.
+Aimless is a client-only Fabric mod for Minecraft 1.21.11 using Yarn mappings, Java 21, and Loom's split client/common source sets.
 
-2. Implementation Code
-   Create a new client-side class (e.g., ClientAimMod.java) in your mod's client initialization package:
+## Source layout
 
-Java
-package com.example.aimmod;
+| File | Responsibility |
+| --- | --- |
+| `AimlessClient` | Keybind, commands, per-tick controller, rotation application |
+| `AimlessConfig` | Persistent settings, sanitization, atomic save, migration |
+| `AimlessConfigScreen` | Cloth Config UI built from a draft copy |
+| `TargetSelector` | Sticky target selection, range/FOV/LOS checks, aim-point and lead math |
+| `PlayerEntityVerifier` | Hard gates and configurable player soft scoring |
 
-import com.mojang.blaze3d.platform.InputConstants;
-import net.fabricmc.api.ClientModInitializer;
-import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
-import net.fabricmc.fabric.api.client.keybinding.v1.KeyBindingHelper;
-import net.minecraft.client.KeyMapping;
-import net.minecraft.client.Minecraft;
-import net.minecraft.client.multiplayer.ClientLevel;
-import net.minecraft.client.player.LocalPlayer;
-import net.minecraft.util.Mth;
-import net.minecraft.world.entity.player.Player;
-import net.minecraft.world.phys.Vec3;
-import org.lwjgl.glfw.GLFW;
+## Tick flow
 
-public class ClientAimMod implements ClientModInitializer {
+```
+END_CLIENT_TICK
+  ├─ level changed? reset aiming + verifier session
+  ├─ PlayerEntityVerifier.beginTick()
+  ├─ drain key clicks -> toggle aiming
+  ├─ not aiming? return
+  ├─ screen/overlay/death/spectator? suspend and clear target
+  └─ tickAim()
+       ├─ TargetSelector.select()
+       │    ├─ revalidate current target
+       │    └─ bounded AABB scan when needed
+       ├─ newly acquired target? wait reactionTicks
+       └─ applyAim() every tick after acquisition
+```
 
-    private static KeyMapping aimKeyBind;
-    
-    // Configuration Settings
-    private static final double MAX_RANGE = 45.0; // Maximum distance to look for targets (in blocks)
-    private static final float AIM_SPEED = 0.15f;  // Smoothness factor (1.0f = instant snap, 0.05f = very slow/smooth)
+## Aiming model
 
-    @Override
-    public void onInitializeClient() {
-        // Register a toggle/hold keybind (Default: V)
-        aimKeyBind = KeyBindingHelper.registerKeyBinding(new KeyMapping(
-                "key.aimmod.track",
-                InputConstants.Type.KEYSYM,
-                GLFW.GLFW_KEY_V,
-                "category.aimmod"
-        ));
+`reactionTicks` is an acquisition delay, not a correction cooldown. Once a target is locked, corrections happen every client tick.
 
-        // Listen to the end of every client tick (20 ticks per second)
-        ClientTickEvents.END_CLIENT_TICK.register(client -> {
-            LocalPlayer player = client.player;
-            ClientLevel level = client.level;
+`applyAim` computes the desired yaw/pitch from the player's eye to the configured aim point, optionally adds clamped velocity lead, then moves toward the angle with:
 
-            // Safeguard against running when the world or player isn't fully loaded
-            if (player == null || level == null) return;
+- `smoothing` — fraction of the remaining angle per tick
+- `maxTurnSpeed` — hard degrees-per-tick cap
+- `humanization` — optional random jitter
+- `MathHelper.wrapDegrees` — shortest-path yaw interpolation across ±180°
 
-            // Only execute if the target key is held down
-            if (aimKeyBind.isDown()) {
-                Player closestTarget = findClosestPlayer(player, level);
-                if (closestTarget != null) {
-                    applySmoothAim(player, closestTarget);
-                }
-            }
-        });
-    }
+Rotation is applied at `END_CLIENT_TICK`. Vanilla's `sendChanges()` runs earlier in `Minecraft.tick()`, so the server receives the new rotation on the next tick. This keeps vanilla camera interpolation (`yRotO`/`xRotO`) smooth instead of producing a hard visual snap.
 
-    private Player findClosestPlayer(LocalPlayer player, ClientLevel level) {
-        Player closest = null;
-        double closestDistance = MAX_RANGE;
+## Aim-point math
 
-        // Iterate through all players loaded in the client's chunk rendering distance
-        for (Player target : level.players()) {
-            // Ignore self, dead players, and invisible players
-            if (target == player || !target.isAlive() || target.isInvisible()) continue;
+All aim points are eye-space points on the target:
 
-            double distance = player.distanceTo(target);
-            if (distance < closestDistance) {
-                closestDistance = distance;
-                closest = target;
-            }
-        }
-        return closest;
-    }
+- `EYES`: `target.getEyePos()`
+- `HITBOX_CENTER`: `target.getBoundingBox().getCenter()`
+- `BODY_FRACTION`: bounding-box `minY + bodyHeight * height`
 
-    private void applySmoothAim(LocalPlayer player, Player target) {
-        // Get positions based on eye-level rather than foot-level
-        Vec3 playerEyePos = player.getEyePosition();
-        Vec3 targetEyePos = target.getEyePosition();
+Offsets use the target's yaw:
 
-        // Calculate delta vectors
-        double dx = targetEyePos.x - playerEyePos.x;
-        double dy = targetEyePos.y - playerEyePos.y;
-        double dz = targetEyePos.z - playerEyePos.z;
-        double distanceXZ = Math.sqrt(dx * dx + dz * dz);
+```
+forward = (-sin(yaw),  cos(yaw))
+right   = (-cos(yaw), -sin(yaw))
+point  += right * offsetX + forward * offsetZ
+```
 
-        // Convert delta coordinates to Minecraft Angular Values (Degrees)
-        // Yaw needs a -90 offset because Minecraft's Z+ axis starts at a 90-degree rotational offset
-        float targetYaw = (float) (Math.atan2(dz, dx) * 180.0 / Math.PI) - 90.0f;
-        float targetPitch = (float) -(Math.atan2(dy, distanceXZ) * 180.0 / Math.PI);
+This makes the UI's "right/left" and "forward/backward" labels correct in every world orientation.
 
-        // Get the current player rotations
-        float currentYaw = player.getYRot();
-        float currentPitch = player.getXRot();
+## Selection model
 
-        // Critical step: Wrap the delta angles to prevent 360-degree camera spin bugs 
-        // (e.g., moving from 179° to -179° handles shifting across the border smoothly)
-        float yawDifference = Mth.wrapDegrees(targetYaw - currentYaw);
-        float pitchDifference = targetPitch - currentPitch;
+Candidates come from a bounded AABB query, not a full `entitiesForRendering()` scan. A candidate must:
 
-        // Interpolate over time for smooth tracking
-        float newYaw = currentYaw + (yawDifference * AIM_SPEED);
-        float newPitch = currentPitch + (pitchDifference * AIM_SPEED);
+- be a living, alive, non-removed entity in the same level
+- not be the local player or a spectator
+- match the enabled player/hostile/neutral category
+- pass the player verifier (players only) and exception list
+- be within `aimRange` from the eye to the final aim point
+- be inside the configured horizontal FOV
+- have line of sight when enabled
 
-        // Clamp pitch to prevent the camera flipping upside down (-90 is straight up, 90 is straight down)
-        newPitch = Mth.clamp(newPitch, -90.0f, 90.0f);
+Sticky mode keeps the current target and rescan the bounded box periodically. A new target must beat the current score by `switchHysteresis` before the mod switches.
 
-        // Set the client-side entity angles
-        player.setYRot(newYaw);
-        player.setXRot(newPitch);
-    }
-}
-3. Deep Dive into the Mechanics
-   Target Calculation (Math.atan2): Trigonometric functions return measurements relative to standard math grids. Because Minecraft treats South as 0
-   ∘
-   (running along positive Z) and moves clockwise, the math requires subtracting 90
-   ∘
-   to translate the horizontal trajectory to your viewport's yaw.
+## Config lifecycle
 
-Angle Normalization (Mth.wrapDegrees): If a target steps across the absolute coordinate boundary (180
-∘
-to −180
-∘
-), a basic subtraction calculation forces your mouse to violently spin around a full cycle. Wrapping the degrees calculates the absolute shortest path to rotate.
+- `AimlessConfig.CONFIG` is loaded once at class initialization.
+- `readFromDisk()` catches parse/runtime failures, quarantines the bad file as `aimless.json.corrupt`, and falls back to defaults.
+- `migrate()` upgrades v1 configs: old world-axis offsets are reset because v2 offsets are target-relative.
+- `sanitize()` clamps every numeric field, normalizes exceptions with `Locale.ROOT`, and replaces null collections.
+- Setters never write to disk.
+- `save()` writes `aimless.json.tmp`, then atomically moves it over `aimless.json`.
+- The config screen edits a draft copy; Cancel discards, Save copies once and writes once.
 
-Smoothing System (AIM_SPEED): Multiplying the positional difference by a fraction lets the camera approach the target incrementally each tick. Setting AIM_SPEED = 1.0f removes the dampening, causing an instantaneous mechanical snap.
+## Compatibility notes
 
-Alternative Mapping Guide
-If your modding workspace utilizes Yarn Mappings instead of the official Mojang mappings, modify your method targets and class descriptors using this quick translation map:
-
-Mojang Mapping (Used Above)	Yarn Mapping Equivalent
-LocalPlayer	ClientPlayerEntity
-ClientLevel	ClientWorld
-Player	PlayerEntity
-Mth.wrapDegrees()	MathHelper.wrapDegrees()
-player.getYRot() / setYRot()	player.getYaw() / setYaw()
-player.getXRot() / setXRot()	player.getPitch() / setPitch()
-KeyMapping	KeyBinding1. Prerequisite Dependencies
-Ensure your build.gradle includes the Fabric API dependency, as we will use its lifestyle events and keybinding helpers.
-
-2. Implementation Code
-   Create a new client-side class (e.g., ClientAimMod.java) in your mod's client initialization package:
-
-Java
-package com.example.aimmod;
-
-import com.mojang.blaze3d.platform.InputConstants;
-import net.fabricmc.api.ClientModInitializer;
-import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
-import net.fabricmc.fabric.api.client.keybinding.v1.KeyBindingHelper;
-import net.minecraft.client.KeyMapping;
-import net.minecraft.client.Minecraft;
-import net.minecraft.client.multiplayer.ClientLevel;
-import net.minecraft.client.player.LocalPlayer;
-import net.minecraft.util.Mth;
-import net.minecraft.world.entity.player.Player;
-import net.minecraft.world.phys.Vec3;
-import org.lwjgl.glfw.GLFW;
-
-public class ClientAimMod implements ClientModInitializer {
-
-    private static KeyMapping aimKeyBind;
-    
-    // Configuration Settings
-    private static final double MAX_RANGE = 45.0; // Maximum distance to look for targets (in blocks)
-    private static final float AIM_SPEED = 0.15f;  // Smoothness factor (1.0f = instant snap, 0.05f = very slow/smooth)
-
-    @Override
-    public void onInitializeClient() {
-        // Register a toggle/hold keybind (Default: V)
-        aimKeyBind = KeyBindingHelper.registerKeyBinding(new KeyMapping(
-                "key.aimmod.track",
-                InputConstants.Type.KEYSYM,
-                GLFW.GLFW_KEY_V,
-                "category.aimmod"
-        ));
-
-        // Listen to the end of every client tick (20 ticks per second)
-        ClientTickEvents.END_CLIENT_TICK.register(client -> {
-            LocalPlayer player = client.player;
-            ClientLevel level = client.level;
-
-            // Safeguard against running when the world or player isn't fully loaded
-            if (player == null || level == null) return;
-
-            // Only execute if the target key is held down
-            if (aimKeyBind.isDown()) {
-                Player closestTarget = findClosestPlayer(player, level);
-                if (closestTarget != null) {
-                    applySmoothAim(player, closestTarget);
-                }
-            }
-        });
-    }
-
-    private Player findClosestPlayer(LocalPlayer player, ClientLevel level) {
-        Player closest = null;
-        double closestDistance = MAX_RANGE;
-
-        // Iterate through all players loaded in the client's chunk rendering distance
-        for (Player target : level.players()) {
-            // Ignore self, dead players, and invisible players
-            if (target == player || !target.isAlive() || target.isInvisible()) continue;
-
-            double distance = player.distanceTo(target);
-            if (distance < closestDistance) {
-                closestDistance = distance;
-                closest = target;
-            }
-        }
-        return closest;
-    }
-
-    private void applySmoothAim(LocalPlayer player, Player target) {
-        // Get positions based on eye-level rather than foot-level
-        Vec3 playerEyePos = player.getEyePosition();
-        Vec3 targetEyePos = target.getEyePosition();
-
-        // Calculate delta vectors
-        double dx = targetEyePos.x - playerEyePos.x;
-        double dy = targetEyePos.y - playerEyePos.y;
-        double dz = targetEyePos.z - playerEyePos.z;
-        double distanceXZ = Math.sqrt(dx * dx + dz * dz);
-
-        // Convert delta coordinates to Minecraft Angular Values (Degrees)
-        // Yaw needs a -90 offset because Minecraft's Z+ axis starts at a 90-degree rotational offset
-        float targetYaw = (float) (Math.atan2(dz, dx) * 180.0 / Math.PI) - 90.0f;
-        float targetPitch = (float) -(Math.atan2(dy, distanceXZ) * 180.0 / Math.PI);
-
-        // Get the current player rotations
-        float currentYaw = player.getYRot();
-        float currentPitch = player.getXRot();
-
-        // Critical step: Wrap the delta angles to prevent 360-degree camera spin bugs 
-        // (e.g., moving from 179° to -179° handles shifting across the border smoothly)
-        float yawDifference = Mth.wrapDegrees(targetYaw - currentYaw);
-        float pitchDifference = targetPitch - currentPitch;
-
-        // Interpolate over time for smooth tracking
-        float newYaw = currentYaw + (yawDifference * AIM_SPEED);
-        float newPitch = currentPitch + (pitchDifference * AIM_SPEED);
-
-        // Clamp pitch to prevent the camera flipping upside down (-90 is straight up, 90 is straight down)
-        newPitch = Mth.clamp(newPitch, -90.0f, 90.0f);
-
-        // Set the client-side entity angles
-        player.setYRot(newYaw);
-        player.setXRot(newPitch);
-    }
-}
-3. Deep Dive into the Mechanics
-   Target Calculation (Math.atan2): Trigonometric functions return measurements relative to standard math grids. Because Minecraft treats South as 0
-   ∘
-   (running along positive Z) and moves clockwise, the math requires subtracting 90
-   ∘
-   to translate the horizontal trajectory to your viewport's yaw.
-
-Angle Normalization (Mth.wrapDegrees): If a target steps across the absolute coordinate boundary (180
-∘
-to −180
-∘
-), a basic subtraction calculation forces your mouse to violently spin around a full cycle. Wrapping the degrees calculates the absolute shortest path to rotate.
-
-Smoothing System (AIM_SPEED): Multiplying the positional difference by a fraction lets the camera approach the target incrementally each tick. Setting AIM_SPEED = 1.0f removes the dampening, causing an instantaneous mechanical snap.
-
-Alternative Mapping Guide
-If your modding workspace utilizes Yarn Mappings instead of the official Mojang mappings, modify your method targets and class descriptors using this quick translation map:
-
-Mojang Mapping (Used Above)	Yarn Mapping Equivalent
-LocalPlayer	ClientPlayerEntity
-ClientLevel	ClientWorld
-Player	PlayerEntity
-Mth.wrapDegrees()	MathHelper.wrapDegrees()
-player.getYRot() / setYRot()	player.getYaw() / setYaw()
-player.getXRot() / setXRot()	player.getPitch() / setPitch()
-KeyMapping	KeyBinding
+- `PlayerListEntry` latency is often `0` initially on LAN/localhost/new joins and is server-controlled, so it is not a hard detection gate.
+- Offline-mode, Geyser/Floodgate, and proxy players can have empty `GameProfile.properties()`.
+- `RemotePlayer` does not simulate gravity; `velocity`, `onGround`, and remote abilities are not reliable kinematic evidence.
+- `PlayerListEntry.getGameMode()` and `PlayerEntity.isSpectator()` are checked before targeting.
+- Exceptions are player-name based. Mobs are classified by `Monster`/`Angerable`, not by name.

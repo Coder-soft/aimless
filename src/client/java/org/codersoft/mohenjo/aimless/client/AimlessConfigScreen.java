@@ -6,111 +6,285 @@ import me.shedaniel.clothconfig2.api.ConfigEntryBuilder;
 import net.minecraft.client.gui.screen.Screen;
 import net.minecraft.text.Text;
 
+import java.util.List;
+import java.util.Locale;
+
 public class AimlessConfigScreen {
 
     public static Screen build(Screen parent) {
-        AimlessConfig config = AimlessConfig.CONFIG;
+        // Edit a draft so Cancel discards changes, and save exactly once.
+        AimlessConfig draft = AimlessConfig.CONFIG.copy();
 
         ConfigBuilder builder = ConfigBuilder.create()
                 .setParentScreen(parent)
-                .setTitle(Text.literal("Aimless Config"));
+                .setTitle(Text.translatable("aimless.config.title"));
 
         ConfigEntryBuilder entryBuilder = builder.entryBuilder();
 
-        ConfigCategory aim = builder.getOrCreateCategory(Text.literal("Aim Point"));
+        ConfigCategory aiming = builder.getOrCreateCategory(Text.translatable("aimless.category.aiming"));
 
-        int bodyPct = (int) Math.round(config.getBodyHeight() * 100);
-        aim.addEntry(entryBuilder.startIntSlider(
-                Text.literal("Body Height"),
-                bodyPct, 0, 100)
-                .setDefaultValue(80)
-                .setTextGetter(v -> {
-                    double pct = v;
-                    String label;
-                    if (v >= 95) label = "Head top";
-                    else if (v >= 80) label = "Eyes";
-                    else if (v >= 60) label = "Chest";
-                    else if (v >= 40) label = "Waist";
-                    else if (v >= 20) label = "Knees";
-                    else label = "Feet";
-                    return Text.literal(String.format("%s (%.0f%%)", label, pct));
-                })
-                .setTooltip(Text.literal("Aim height on the target's body.\n0% = feet, 100% = top of head"))
-                .setSaveConsumer(v -> config.setBodyHeight(v / 100.0))
+        aiming.addEntry(entryBuilder.startEnumSelector(
+                        Text.translatable("aimless.option.aimPoint"),
+                        AimlessConfig.AimPointMode.class,
+                        draft.getAimPointMode())
+                .setDefaultValue(AimlessConfig.AimPointMode.EYES)
+                .setEnumNameProvider(value -> Text.translatable(
+                        "aimless.aimPoint." + value.name().toLowerCase(Locale.ROOT)))
+                .setTooltip(Text.translatable("aimless.option.aimPoint.tooltip"))
+                .setSaveConsumer(draft::setAimPointMode)
                 .build()
         );
 
-        int offX = (int) Math.round(config.getOffsetX() * 100);
-        aim.addEntry(entryBuilder.startIntSlider(
-                Text.literal("Horizontal Offset (X)"),
-                offX, -400, 400)
+        aiming.addEntry(entryBuilder.startIntSlider(
+                        Text.translatable("aimless.option.bodyHeight"),
+                        (int) Math.round(draft.getBodyHeight() * 100.0), 0, 100)
+                .setDefaultValue(90)
+                .setTextGetter(v -> Text.translatable("aimless.option.bodyHeight.value", Integer.toString(v)))
+                .setTooltip(Text.translatable("aimless.option.bodyHeight.tooltip"))
+                .setSaveConsumer(v -> draft.setBodyHeight(v / 100.0))
+                .build()
+        );
+
+        aiming.addEntry(entryBuilder.startIntSlider(
+                        Text.translatable("aimless.option.offsetX"),
+                        (int) Math.round(draft.getOffsetX() * 100.0), -200, 200)
                 .setDefaultValue(0)
-                .setTextGetter(v -> Text.literal(String.format("%+.2f blocks", v / 100.0)))
-                .setTooltip(Text.literal("Left/right offset from body center.\n-4.00 to +4.00 blocks"))
-                .setSaveConsumer(v -> config.setOffsetX(v / 100.0))
+                .setTextGetter(v -> Text.translatable("aimless.option.offset.value",
+                        String.format(Locale.ROOT, "%+.2f", v / 100.0)))
+                .setTooltip(Text.translatable("aimless.option.offsetX.tooltip"))
+                .setSaveConsumer(v -> draft.setOffsetX(v / 100.0))
                 .build()
         );
 
-        int offZ = (int) Math.round(config.getOffsetZ() * 100);
-        aim.addEntry(entryBuilder.startIntSlider(
-                Text.literal("Forward Offset (Z)"),
-                offZ, -400, 400)
+        aiming.addEntry(entryBuilder.startIntSlider(
+                        Text.translatable("aimless.option.offsetZ"),
+                        (int) Math.round(draft.getOffsetZ() * 100.0), -200, 200)
                 .setDefaultValue(0)
-                .setTextGetter(v -> Text.literal(String.format("%+.2f blocks", v / 100.0)))
-                .setTooltip(Text.literal("Forward/backward offset from body center.\n-4.00 to +4.00 blocks"))
-                .setSaveConsumer(v -> config.setOffsetZ(v / 100.0))
+                .setTextGetter(v -> Text.translatable("aimless.option.offset.value",
+                        String.format(Locale.ROOT, "%+.2f", v / 100.0)))
+                .setTooltip(Text.translatable("aimless.option.offsetZ.tooltip"))
+                .setSaveConsumer(v -> draft.setOffsetZ(v / 100.0))
                 .build()
         );
 
-        aim.addEntry(entryBuilder.startIntSlider(
-                Text.literal("Reaction Ticks"),
-                config.getReactionTicks(), 1, 100)
+        aiming.addEntry(entryBuilder.startIntSlider(
+                        Text.translatable("aimless.option.range"),
+                        (int) Math.round(draft.getAimRange()), 1, 64)
+                .setDefaultValue(4)
+                .setTextGetter(v -> Text.translatable("aimless.option.range.value", Integer.toString(v)))
+                .setTooltip(Text.translatable("aimless.option.range.tooltip"))
+                .setSaveConsumer(v -> draft.setAimRange(v))
+                .build()
+        );
+
+        aiming.addEntry(entryBuilder.startIntSlider(
+                        Text.translatable("aimless.option.reaction"),
+                        draft.getReactionTicks(), 1, 100)
                 .setDefaultValue(6)
-                .setTextGetter(v -> Text.literal(v + " ticks (" + (v * 50) + "ms)"))
-                .setTooltip(Text.literal("Delay between aim corrections.\n1 tick = 50ms, 20 ticks = 1 second"))
-                .setSaveConsumer(config::setReactionTicks)
+                .setTextGetter(v -> Text.translatable("aimless.option.reaction.value", Integer.toString(v)))
+                .setTooltip(Text.translatable("aimless.option.reaction.tooltip"))
+                .setSaveConsumer(draft::setReactionTicks)
                 .build()
         );
 
-        ConfigCategory targeting = builder.getOrCreateCategory(Text.literal("Targeting"));
+        aiming.addEntry(entryBuilder.startIntSlider(
+                        Text.translatable("aimless.option.smoothing"),
+                        (int) Math.round(draft.getSmoothing() * 100.0), 1, 100)
+                .setDefaultValue(35)
+                .setTextGetter(v -> Text.translatable("aimless.option.percent.value", Integer.toString(v)))
+                .setTooltip(Text.translatable("aimless.option.smoothing.tooltip"))
+                .setSaveConsumer(v -> draft.setSmoothing(v / 100.0))
+                .build()
+        );
+
+        aiming.addEntry(entryBuilder.startIntSlider(
+                        Text.translatable("aimless.option.maxTurn"),
+                        (int) Math.round(draft.getMaxTurnSpeed()), 1, 180)
+                .setDefaultValue(30)
+                .setTextGetter(v -> Text.translatable("aimless.option.degrees.value", Integer.toString(v)))
+                .setTooltip(Text.translatable("aimless.option.maxTurn.tooltip"))
+                .setSaveConsumer(v -> draft.setMaxTurnSpeed(v))
+                .build()
+        );
+
+        aiming.addEntry(entryBuilder.startIntSlider(
+                        Text.translatable("aimless.option.humanization"),
+                        (int) Math.round(draft.getHumanization() * 100.0), 0, 200)
+                .setDefaultValue(0)
+                .setTextGetter(v -> Text.translatable("aimless.option.degrees.value",
+                        String.format(Locale.ROOT, "%.2f", v / 100.0)))
+                .setTooltip(Text.translatable("aimless.option.humanization.tooltip"))
+                .setSaveConsumer(v -> draft.setHumanization(v / 100.0))
+                .build()
+        );
+
+        aiming.addEntry(entryBuilder.startIntSlider(
+                        Text.translatable("aimless.option.leadTicks"),
+                        (int) Math.round(draft.getLeadTicks() * 10.0), 0, 100)
+                .setDefaultValue(0)
+                .setTextGetter(v -> Text.translatable("aimless.option.ticks.value",
+                        String.format(Locale.ROOT, "%.1f", v / 10.0)))
+                .setTooltip(Text.translatable("aimless.option.leadTicks.tooltip"))
+                .setSaveConsumer(v -> draft.setLeadTicks(v / 10.0))
+                .build()
+        );
+
+        aiming.addEntry(entryBuilder.startIntSlider(
+                        Text.translatable("aimless.option.leadStrength"),
+                        (int) Math.round(draft.getLeadStrength() * 100.0), 0, 100)
+                .setDefaultValue(0)
+                .setTextGetter(v -> Text.translatable("aimless.option.percent.value", Integer.toString(v)))
+                .setTooltip(Text.translatable("aimless.option.leadStrength.tooltip"))
+                .setSaveConsumer(v -> draft.setLeadStrength(v / 100.0))
+                .build()
+        );
+
+        aiming.addEntry(entryBuilder.startBooleanToggle(
+                        Text.translatable("aimless.option.lineOfSight"),
+                        draft.isRequireLineOfSight())
+                .setDefaultValue(true)
+                .setTooltip(Text.translatable("aimless.option.lineOfSight.tooltip"))
+                .setSaveConsumer(draft::setRequireLineOfSight)
+                .build()
+        );
+
+        aiming.addEntry(entryBuilder.startBooleanToggle(
+                        Text.translatable("aimless.option.stickyTarget"),
+                        draft.isStickyTarget())
+                .setDefaultValue(true)
+                .setTooltip(Text.translatable("aimless.option.stickyTarget.tooltip"))
+                .setSaveConsumer(draft::setStickyTarget)
+                .build()
+        );
+
+        aiming.addEntry(entryBuilder.startIntSlider(
+                        Text.translatable("aimless.option.hysteresis"),
+                        (int) Math.round(draft.getSwitchHysteresis() * 100.0), 0, 90)
+                .setDefaultValue(20)
+                .setTextGetter(v -> Text.translatable("aimless.option.percent.value", Integer.toString(v)))
+                .setTooltip(Text.translatable("aimless.option.hysteresis.tooltip"))
+                .setSaveConsumer(v -> draft.setSwitchHysteresis(v / 100.0))
+                .build()
+        );
+
+        aiming.addEntry(entryBuilder.startIntSlider(
+                        Text.translatable("aimless.option.fov"),
+                        (int) Math.round(draft.getMaxFov()), 10, 180)
+                .setDefaultValue(180)
+                .setTextGetter(v -> Text.translatable("aimless.option.degrees.value", Integer.toString(v)))
+                .setTooltip(Text.translatable("aimless.option.fov.tooltip"))
+                .setSaveConsumer(v -> draft.setMaxFov(v))
+                .build()
+        );
+
+        ConfigCategory targeting = builder.getOrCreateCategory(Text.translatable("aimless.category.targeting"));
 
         targeting.addEntry(entryBuilder.startBooleanToggle(
-                Text.literal("Target Players"),
-                config.isTargetPlayers())
+                        Text.translatable("aimless.option.targetPlayers"),
+                        draft.isTargetPlayers())
                 .setDefaultValue(true)
-                .setTooltip(Text.literal("Aim at legitimate human players."))
-                .setSaveConsumer(config::setTargetPlayers)
+                .setTooltip(Text.translatable("aimless.option.targetPlayers.tooltip"))
+                .setSaveConsumer(draft::setTargetPlayers)
                 .build()
         );
 
         targeting.addEntry(entryBuilder.startBooleanToggle(
-                Text.literal("Target Hostile Mobs"),
-                config.isTargetHostile())
+                        Text.translatable("aimless.option.targetHostile"),
+                        draft.isTargetHostile())
                 .setDefaultValue(true)
-                .setTooltip(Text.literal("Aim at hostile mobs such as zombies, skeletons, and creepers."))
-                .setSaveConsumer(config::setTargetHostile)
+                .setTooltip(Text.translatable("aimless.option.targetHostile.tooltip"))
+                .setSaveConsumer(draft::setTargetHostile)
                 .build()
         );
 
         targeting.addEntry(entryBuilder.startBooleanToggle(
-                Text.literal("Target Neutral Mobs"),
-                config.isTargetNeutral())
+                        Text.translatable("aimless.option.targetNeutral"),
+                        draft.isTargetNeutral())
                 .setDefaultValue(true)
-                .setTooltip(Text.literal("Aim at neutral mobs such as wolves, endermen, and iron golems."))
-                .setSaveConsumer(config::setTargetNeutral)
+                .setTooltip(Text.translatable("aimless.option.targetNeutral.tooltip"))
+                .setSaveConsumer(draft::setTargetNeutral)
                 .build()
         );
 
-        String exList = config.getExceptions().isEmpty()
-                ? "None"
-                : String.join(", ", config.getExceptions());
-
-        targeting.addEntry(entryBuilder.startTextDescription(
-                Text.literal("§7Exceptions: §f" + exList + "\n\nManage via §e/aimless exception§7 commands"))
+        targeting.addEntry(entryBuilder.startBooleanToggle(
+                        Text.translatable("aimless.option.skipInvisible"),
+                        draft.isSkipInvisible())
+                .setDefaultValue(true)
+                .setTooltip(Text.translatable("aimless.option.skipInvisible.tooltip"))
+                .setSaveConsumer(draft::setSkipInvisible)
                 .build()
         );
 
-        builder.setSavingRunnable(config::save);
+        ConfigCategory detection = builder.getOrCreateCategory(Text.translatable("aimless.category.detection"));
+
+        detection.addEntry(entryBuilder.startEnumSelector(
+                        Text.translatable("aimless.option.detectionMode"),
+                        AimlessConfig.DetectionMode.class,
+                        draft.getDetectionMode())
+                .setDefaultValue(AimlessConfig.DetectionMode.BALANCED)
+                .setEnumNameProvider(value -> Text.translatable(
+                        "aimless.detection." + value.name().toLowerCase(Locale.ROOT)))
+                .setTooltip(Text.translatable("aimless.option.detectionMode.tooltip"))
+                .setSaveConsumer(draft::setDetectionMode)
+                .build()
+        );
+
+        detection.addEntry(entryBuilder.startBooleanToggle(
+                        Text.translatable("aimless.option.requireTabListed"),
+                        draft.isRequireTabListed())
+                .setDefaultValue(false)
+                .setTooltip(Text.translatable("aimless.option.requireTabListed.tooltip"))
+                .setSaveConsumer(draft::setRequireTabListed)
+                .build()
+        );
+
+        detection.addEntry(entryBuilder.startBooleanToggle(
+                        Text.translatable("aimless.option.requireTextures"),
+                        draft.isRequireTextures())
+                .setDefaultValue(false)
+                .setTooltip(Text.translatable("aimless.option.requireTextures.tooltip"))
+                .setSaveConsumer(draft::setRequireTextures)
+                .build()
+        );
+
+        detection.addEntry(entryBuilder.startBooleanToggle(
+                        Text.translatable("aimless.option.kinematicScore"),
+                        draft.isUseKinematicScore())
+                .setDefaultValue(false)
+                .setTooltip(Text.translatable("aimless.option.kinematicScore.tooltip"))
+                .setSaveConsumer(draft::setUseKinematicScore)
+                .build()
+        );
+
+        detection.addEntry(entryBuilder.startIntSlider(
+                        Text.translatable("aimless.option.firstSeenGrace"),
+                        draft.getFirstSeenGraceTicks(), 0, 200)
+                .setDefaultValue(20)
+                .setTextGetter(v -> Text.translatable("aimless.option.ticks.value", Integer.toString(v)))
+                .setTooltip(Text.translatable("aimless.option.firstSeenGrace.tooltip"))
+                .setSaveConsumer(draft::setFirstSeenGraceTicks)
+                .build()
+        );
+
+        ConfigCategory exceptions = builder.getOrCreateCategory(Text.translatable("aimless.category.exceptions"));
+
+        exceptions.addEntry(entryBuilder.startStrList(
+                        Text.translatable("aimless.option.exceptions"),
+                        new java.util.ArrayList<>(draft.getExceptions()))
+                .setDefaultValue(List.of())
+                .setTooltip(Text.translatable("aimless.option.exceptions.tooltip"))
+                .setSaveConsumer(draft::setExceptions)
+                .build()
+        );
+
+        exceptions.addEntry(entryBuilder.startTextDescription(
+                Text.translatable("aimless.option.exceptions.description")
+        ).build());
+
+        builder.setSavingRunnable(() -> {
+            AimlessConfig.CONFIG.copyFrom(draft);
+            AimlessConfig.CONFIG.save();
+        });
 
         return builder.build();
     }
