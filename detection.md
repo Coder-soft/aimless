@@ -1,185 +1,104 @@
-Master Architecture Plan: Client-Side Entity Verification & Rendering Isolation PipelineThis document provides the complete, unified architectural design plan for isolating genuine human players from simulated NPCs (e.g., Citizens) and defensive anti-cheat combat-trap bots (e.g., Hypixel Watchdog, GrimAC, Vulcan) within a client-side Fabric mod environment.1. The Consolidated 5-Layer Detection PipelineTo filter entities seamlessly without causing frame drops or game-crashing NullPointerExceptions, entities must pass through a strict short-circuit evaluation pipeline ordered from lowest computational cost to highest.1.Layer 1: Structural Integrity & Identity Gate:Cost: O(1) - Reference Matching.Verifies that the target entity is a valid PlayerEntity instance, is fully initialized in the client world, and is not the local player client.2.Layer 2: Username Lexical Restrictions:Cost: O(1) - Lexical Rule Verification.Enforces official Mojang/Microsoft account authentication naming rules to quickly drop programmatic placeholder strings (like CIT- or names containing illegal spaces/hyphens).3.Layer 3: Network Player-List Synchronization:Cost: O(1) - Memory Hash-Map Lookup.Cross-references the entity’s unique cryptographic UUID against the active network connection registry cached in memory by the game client.4.Layer 4: Latency Telemetry Matrix:Cost: O(1) - Telemetry Variable Inspection.Inspects server-synchronized connection latency variables to weed out faked, dead-static connection states.5.Layer 5: Behavioral & Anti-Cheat Heuristics:Cost: O(N) - Kinematic & Spatiotemporal Analysis.Tracks the tracking lifecycle age, visibility flags, and physical movement vectors to intercept dynamically spawned anti-cheat combat loops.2. The Complete Technical Lifecycle BlueprintThis execution chart demonstrates how a packet-spawned entity flows through your utility filter via the intercepted rendering engine pipeline before being drawn or discarded: [ Server Packet Spawns Entity ]
-               │
-               ▼
- ┌─────────────────────────────────────────────────────────┐
- │ EntityRenderDispatcher#render() Intercepted via Mixin  │
- └─────────────────────────┬───────────────────────────────┘
-                           │
-                           ▼
-               [ Is Entity a PlayerEntity? ]
-                           │
-             ┌─────────────┴─────────────┐
-             ▼ (YES)                     ▼ (NO)
- ┌───────────────────────────┐     ┌───────────────────────┐
- │ Execute Filter Pipeline   │     │ Render Normallly      │
- └───────────┬───────────────┘     └───────────────────────┘
-             │
-             ├──► [ Layer 1: Is Self/Null/Removed? ] ─────(YES)──► [ DROP / RENDER NORMAL ]
-             ├──► [ Layer 2: Violates Name Rules? ]  ─────(YES)──► [ DROP: FAKE NPC ]
-             ├──► [ Layer 3: Missing from Tab List? ] ────(YES)──► [ DROP: FAKE ENTITY ]
-             ├──► [ Layer 4: Ping is Spoofed <= 0? ] ─────(YES)──► [ DROP: BOT DETECTED ]
-             └──► [ Layer 5: Defies Physics/Age? ]   ─────(YES)──► [ DROP: ANTI-CHEAT TRAP ]
-                           │
-                           ▼ (Passes All Layers)
- ┌─────────────────────────────────────────────────────────┐
- │                 APPROVED REAL HUMAN PLAYER              │
- │  • Allow Normal Rendering                               │
- │  • Inject Mod Visuals (ESP, Chams, Target HUD, etc.)     │
- └─────────────────────────────────────────────────────────┘
-3. Comparative Metrics MatrixMetric VectorAuthentic Human PlayerStandard NPC (Citizens)Anti-Cheat Combat BotPlayerListEntry MapPresent in Client MemoryAbsent (Typically)Absent / Forced Fake EntryPing TelemetryDynamic/Variable ($>0\text{ ms}$)Fixed ($0\text{ ms}$ or $-1\text{ ms}$)Fixed $0\text{ ms}$ or Spoofed StaticProfile SignaturesCryptographically SignedBlank / UnsignedBlank / Stripped MetadataLifecycle ProfilePersistent / Normal TransitionPersistentEphemeral ($\le 20\text{ Ticks}$)Lexical Formatting^[a-zA-Z0-9_]{2,16}$Often contains -,  , [Random Alphanumeric Arrays4. Production Source Code ImplementationBelow is the complete, modular source implementation for your Fabric mod. It includes both the high-performance filter utility and the rendering injection mixin.Part A: The Filter Utility Layer (PlayerEntityVerifier.java)Javapackage net.yourmod.util;
+# Player Detection
 
-import net.minecraft.client.MinecraftClient;
-import net.minecraft.client.network.PlayerListEntry;
-import net.minecraft.entity.player.PlayerEntity;
-import java.util.regex.Pattern;
+This document describes the detection actually implemented by `PlayerEntityVerifier`. It is a **targeting filter**, not a render-isolation or anti-cheat system. There are no render mixins in Aimless.
 
-/**
- * High-fidelity verification filter to isolate legitimate players from NPCs and Anti-Cheat entities.
- * Optimization Note: Cheap operations run first to short-circuit and preserve frame-rates.
- */
-public final class PlayerEntityVerifier {
+## Goals
 
-    // Matches standard Mojang username constraints: 2-16 characters, alphanumeric + underscores
-    private static final Pattern MOJANG_USERNAME_RULE = Pattern.compile("^[a-zA-Z0-9_]{2,16}$");
+- Do not reject legitimate players on LAN, offline-mode, Geyser/Floodgate, proxy, or tab-hiding servers.
+- Do not treat client-visible, server-controlled data as proof that an entity is a bot.
+- Still filter obvious NPC/plugin entities and defensive fake players when independent signals combine.
+- Keep the hot path cheap: bounded scans, squared distances, cached identity work.
 
-    public static boolean isLegitimateHumanPlayer(PlayerEntity target) {
-        // LAYER 1: Structural Integrity Gate
-        if (target == null || target.isMainPlayer() || target.isRemoved()) {
-            return false;
-        }
+## Hard gates (always enforced)
 
-        // LAYER 2: Username Lexical Restrictions
-        String profileName = target.getGameProfile().getName();
-        String displayName = target.getName().getString();
+These run before any configurable heuristic:
 
-        if (profileName == null || profileName.isEmpty()) return false;
+- non-null, not self
+- `!isRemoved()`, `isAlive()`, `!isDead()`
+- `!isSpectator()`
+- same `Level`/dimension as the local player
+- invisible-to-you entities skipped when `skipInvisible` is on
+- a matching `PlayerListEntry` entry exists
+- `PlayerListEntry.profile.id()` matches the entity UUID
+- `PlayerListEntry.profile.name()` matches the entity profile name (case-insensitive)
+- `PlayerListEntry.getGameMode() != SPECTATOR`
 
-        // Trap common boilerplate placeholder configurations immediately
-        if (profileName.startsWith("CIT-") || displayName.startsWith("CIT-") || 
-            profileName.toLowerCase().contains("npc") || profileName.equalsIgnoreCase("dummy")) {
-            return false;
-        }
+Range, FOV, and line of sight are enforced by `TargetSelector`, not by the verifier, so players and mobs share the same spatial pipeline.
 
-        // Catch non-standard account naming patterns (spaces, illegal symbols)
-        if (!MOJANG_USERNAME_RULE.matcher(profileName).matches()) {
-            return false;
-        }
+## Why the old hard gates were removed
 
-        // Ensure network client components are fully bound and ready
-        MinecraftClient client = MinecraftClient.getInstance();
-        if (client.getNetworkHandler() == null) {
-            return false;
-        }
+| Old gate | Problem |
+| --- | --- |
+| `ping <= 0` | Latency starts at 0 and is updated only after keepalives; LAN/localhost/new joins are legitimately 0. Servers can spoof it. |
+| empty `GameProfile.properties()` | Offline, Geyser/Floodgate, and some proxy players have no textures. NPC plugins can spoof properties. |
+| `tickCount < 20` | Client entity age resets when a real player enters tracking range. |
+| `deltaMovement.y == 0` while airborne | `RemotePlayer` has no client physics; position updates do not integrate velocity, and remote abilities are not synced. |
+| `activeEffects.isEmpty()` for invisible players | Any unrelated potion effect bypasses it, and team/vanish invisibility has no effect entry. |
 
-        // LAYER 3: Network Player-List Synchronization
-        PlayerListEntry networkRegistryEntry = client.getNetworkHandler().getPlayerListEntry(target.getUuid());
-        if (networkRegistryEntry == null) {
-            return false; 
-        }
+## Detection modes
 
-        // LAYER 4: Latency Telemetry Matrix
-        int simulatedPing = networkRegistryEntry.getLatency();
-        if (simulatedPing <= 0) {
-            return false; 
-        }
+`AimlessConfig.DetectionMode` controls the soft layer.
 
-        // Check for empty profile property tokens (Skin / Cape session texture signatures)
-        if (target.getGameProfile().getProperties().isEmpty()) {
-            return false;
-        }
+### OFF
 
-        // LAYER 5: Behavioral & Anti-Cheat Heuristics
-        // A: Check the entity lifecycle age threshold (20 ticks = 1 second)
-        if (target.age < 20) {
-            // Instantly flag if spawned directly inside high-alert physical contact combat ranges
-            double rangeSquared = target.squaredDistanceTo(client.player);
-            if (rangeSquared <= 36.0) { // Inside a 6-block radius
-                return false;
-            }
-        }
+Only the hard gates and spatial checks run. Best for unusual servers or when the player wants zero heuristic rejection.
 
-        // B: Intercept standard invisible entity telemetry trickery
-        if (target.isInvisible()) {
-            // Real players using potions must carry an explicit potion status payload array
-            if (target.getStatusEffects().isEmpty()) {
-                return false; 
-            }
-        }
+### BALANCED (default)
 
-        // C: Kinematic Motion Consistency Check
-        if (!target.isOnGround() && !target.getAbilities().flying && !target.isFallFlying()) {
-            // Anti-cheat pathfinding bots frequently lock coordinates relative to your camera frame
-            if (target.getVelocity().y == 0.0 && target.getVelocity().horizontalLength() > 0.0) {
-                return false; // Moving horizontally with zero vertical gravity drop vector offsets
-            }
-        }
+Independent weak signals add points. A single weak signal must not reject a player; three or more points reject.
 
-        return true; // Entity successfully survived all validation criteria
-    }
-}
-Part B: The Render Injection Hook (MixinEntityRenderDispatcher.java)Javapackage net.yourmod.mixin;
+| Signal | Points | Notes |
+| --- | --- | --- |
+| absent from `getPlayerList()` | 2 | Strong NPC signal, but tab-hiding servers can hide real players |
+| missing `textures` property | 1 | Only counted on `getConnection().isEncrypted()` connections |
+| username fails `^[a-zA-Z0-9_]{3,16}$` | 1 | Offline/crossplay names can legally differ |
+| NPC-style marker (`CIT-`, `npc`, `dummy`) | 2 | Profile name or custom name, `Locale.ROOT`; combines with other signals |
+| invisible without `StatusEffects.INVISIBILITY` | 2 | Uses the entity flag, not "has any effect" |
+| first seen nearby within grace ticks | 1 | Per-UUID first-seen tracking, not `tickCount` |
+| kinematic anomaly | 1 | Only when `useKinematicScore` is enabled |
 
-import net.minecraft.client.render.VertexConsumerProvider;
-import net.minecraft.client.render.entity.EntityRenderDispatcher;
-import net.minecraft.client.util.math.MatrixStack;
-import net.minecraft.entity.Entity;
-import net.minecraft.entity.player.PlayerEntity;
-import net.yourmod.util.PlayerEntityVerifier;
-import org.spongepowered.asm.mixin.Mixin;
-import org.spongepowered.asm.mixin.injection.At;
-import org.spongepowered.asm.mixin.injection.Inject;
-import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
+Reject threshold: score `>= 3`. No single weak signal reaches it, so a listed player with a valid name and textures is never rejected by one heuristic.
 
-@Mixin(EntityRenderDispatcher.class)
-public class MixinEntityRenderDispatcher {
+### STRICT
 
-    @Inject(
-        method = "render", 
-        at = @At("HEAD"), 
-        cancellable = true
-    )
-    private <E extends Entity> void onInterceptEntityRender(
-            E entity, 
-            double x, 
-            double y, 
-            double z, 
-            float yaw, 
-            float tickDelta, 
-            MatrixStack matrices, 
-            VertexConsumerProvider vertexConsumers, 
-            int light, 
-            CallbackInfo ci
-    ) {
-        // Step 1: Only target PlayerEntity models
-        if (entity instanceof PlayerEntity player) {
-            
-            // Step 2: Evaluate the player against the 5-layer pipeline
-            boolean isLegitHuman = PlayerEntityVerifier.isLegitimateHumanPlayer(player);
+Intended for controlled online servers:
 
-            if (!isLegitHuman) {
-                /*
-                 * OPTION 1: Complete Client-Side Vanish
-                 * Canceling the injection callback drops the execution path out of the renderer. 
-                 * This makes anti-cheat bots and fake NPCs 100% invisible on your screen.
-                 */
-                ci.cancel(); 
+- optional `requireTabListed` hard-requires tab-list membership
+- optional `requireTextures` hard-requires a textures property on online-mode connections
+- invalid usernames and NPC markers reject immediately
+- invisible-without-effect, first-seen-nearby, and optional kinematic anomalies reject immediately
 
-                /* * OPTION 2: Feature Specific Suppression (Alternative)
-                 * Tell your internal mod modules (ESP, Aim Targeters, Radar) to flag 
-                 * this entity handle as a simulated bot rather than completely hiding them.
-                 */
-                // YourMod.getFeatureManager().getESP().blacklistEntity(player);
-                
-                return;
-            }
+Strict can reject real players on servers that hide tab entries, use non-Mojang names, or strip profiles. That trade-off is explicit.
 
-            /*
-             * Step 3: Human Player Execution Context
-             * If the code reaches here, the player has passed every filter step. 
-             * You can safely run custom rendering systems like Glow ESP or visual overlays.
-             */
-            // YourMod.getFeatureManager().getESP().renderCustomOutline(player, matrices, vertexConsumers);
-        }
-    }
-}
-5. Architectural Sources & Protocol ReferencesMojang Authentication Specifications (com.mojang.authlib.GameProfile): Profiles generated during active login sessions require signed cryptographic text mappings for active skin/cape assets. Default simulated server profiles routinely leave these object maps unpopulated.Minecraft Protocol Specifications (ClientPlayNetworkHandler): Handles network streams arriving via PlayerListS2CPacket (responsible for rendering players on the tab menu) and BundleS2CPacket. Fake players spawned using internal server tracking hacks circumvent this registration process entirely to avoid cluttering the client UI.Anti-Cheat Bot Mechanical Design (GrimAC / Vulcan / Watchdog): Defensive bot routines manipulate network entity actions by updating position coordinates dynamically using fixed trigonometric algorithms. Because they run entirely on server threads without a physical client attachment, they do not present genuine network jitter or organic movement ticks.
+## Tab-list semantics
+
+`ClientPlayNetworkHandler.getPlayerListEntry(UUID)` searches `playerInfoMap`, which includes entries with `listed=false`. Real tab membership is `getPlayerList()`.
+
+`getPlayerListEntry(UUID) == null` is nearly dead code for vanilla `RemotePlayer`: the client refuses to spawn a player entity without a `PlayerListEntry`. NPC plugins normally send a fake entry, so the useful signal is whether that entry is listed and whether the profile looks real.
+
+## Invisibility
+
+- `skipInvisible` uses `target.isInvisibleTo(localPlayer)`, which accounts for team visibility and viewer state.
+- A detected invisible flag without `StatusEffects.INVISIBILITY` is a soft signal, not proof.
+- Spectators are always rejected.
+
+## Caching and performance
+
+- `IDENTITY_CACHE` stores static profile data per UUID, invalidated when the `PlayerListEntry` object changes.
+- `listedPlayerIds` is rebuilt once per tick.
+- `FIRST_SEEN` tracks per-UUID first-seen ticks and is cleared on disconnect/dimension change.
+- Target selection performs a bounded `level.getOtherEntities(...)` query around the player.
+- Squared distances are used throughout; exceptions use an O(1) lowercase set.
+
+## Offline / proxy compatibility
+
+- Empty properties, `0` ping, and non-Mojang names are never hard gates in BALANCED.
+- `requireTextures` is ignored when the connection is not online-mode.
+- `requireTabListed` is off by default.
+- `DetectionMode.OFF` disables all soft heuristics.
+
+## Limitations
+
+- A server can send a fully valid profile, listed entry, latency, and textures for an NPC. No client-side filter can distinguish that from a real player with certainty.
+- Detection is not a substitute for server-side anti-cheat.
+- Aimless does not hide entities, cancel rendering, or manipulate packets.

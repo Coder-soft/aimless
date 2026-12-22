@@ -3,7 +3,7 @@
   "id": "aimless",
   "version": "${version}",
   "name": "Aimless",
-  "description": "Smooth aim assist mod for Minecraft. Press V to track and smoothly aim at nearby players.",
+  "description": "Smooth client-side aim assist for players and mobs, with configurable target verification.",
   "authors": [
     "codersoft"
   ],
@@ -14,26 +14,20 @@
   "icon": "assets/aimless/icon.png",
   "environment": "client",
   "entrypoints": {
-    "fabric-datagen": [
-      "org.codersoft.mohenjo.aimless.client.AimlessDataGenerator"
-    ],
     "client": [
       "org.codersoft.mohenjo.aimless.client.AimlessClient"
     ],
-    "main": [
-      "org.codersoft.mohenjo.aimless.Aimless"
+    "modmenu": [
+      "org.codersoft.mohenjo.aimless.client.AimlessModMenu"
     ]
   },
-  "mixins": [
-    "aimless.mixins.json",
-    {
-      "config": "aimless.client.mixins.json",
-      "environment": "client"
-    }
-  ],
   "depends": {
     "fabricloader": ">=${loader_version}",
     "fabric-api": "*",
-    "minecraft": "${minecraft_version}"
+    "minecraft": "${minecraft_version}",
+    "cloth-config": ">=${clothconfig_version}"
+  },
+  "suggests": {
+    "modmenu": "*"
   }
 }
